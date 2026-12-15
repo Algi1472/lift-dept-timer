@@ -12,7 +12,7 @@ export function buildCues(plan: Plan): Cue[] {
   const prep = plan.prepMs;
 
   if (prep > 0) {
-    if (prep >= 5000) add({ t: 0, type: 'ready', text: 'Get ready' });
+    add({ t: 0, type: 'ready', text: prep >= 5000 ? 'Get ready' : undefined });
     for (const k of [3, 2, 1]) {
       if (prep >= k * 1000) add({ t: prep - k * 1000, type: 'countdown', n: k, text: String(k) });
     }

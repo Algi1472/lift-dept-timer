@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ModeConfig } from './components/ModeConfig';
 import { RunView } from './components/RunView';
 import { TvFrame } from './components/TvFrame';
+import { SoundBanner } from './components/SoundBanner';
 import { Card, Logo, Row, SectionTitle, Segmented, Toggle } from './components/ui';
 import { AudioEngine } from './lib/audio';
 import { MODES, MODE_LABEL, buildPlan, describe, formatClock, sanitize, uid } from './lib/plan';
@@ -22,9 +23,9 @@ const MODE_BLURB: Record<Mode, string> = {
 };
 
 const ROTATIONS: { value: Rotation; label: string }[] = [
-  { value: 'cw', label: '↻ Clockwise' },
-  { value: 'ccw', label: '↺ Counter' },
-  { value: 'none', label: 'None' },
+  { value: 'none', label: 'Horizontal' },
+  { value: 'cw', label: '↻ Rotate right' },
+  { value: 'ccw', label: '↺ Rotate left' },
 ];
 
 export default function App() {
@@ -48,16 +49,22 @@ export default function App() {
     engine.setSettings(sound);
   }, [sound]);
 
-  // Browsers only allow audio after a gesture: unlock on the very first tap or key.
+  // Browsers only allow audio after a user gesture, and iOS Safari only counts touchend / click (not pointerdown).
+  // Keep trying on every tap or key until the AudioContext is actually running (it can drop back to
+  // 'suspended' / 'interrupted' later, e.g. after a call or a lock screen).
   useEffect(() => {
-    const unlock = () => engine.unlock();
-    window.addEventListener('pointerdown', unlock, { once: true, capture: true });
-    window.addEventListener('keydown', unlock, { once: true, capture: true });
-    window.addEventListener('touchend', unlock, { once: true, capture: true });
+    const unlock = () => {
+      if (engine.state !== 'running') engine.unlock();
+    };
+    const evs = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+    evs.forEach((e) => window.addEventListener(e, unlock, true));
+    const onVis = () => {
+      if (document.visibilityState === 'visible') unlock();
+    };
+    document.addEventListener('visibilitychange', onVis);
     return () => {
-      window.removeEventListener('pointerdown', unlock, { capture: true });
-      window.removeEventListener('keydown', unlock, { capture: true });
-      window.removeEventListener('touchend', unlock, { capture: true });
+      evs.forEach((e) => window.removeEventListener(e, unlock, true));
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
 
@@ -194,14 +201,21 @@ export default function App() {
 
   if (view === 'run') {
     return tv ? (
-      <TvFrame rotation={rotation}>{runView}</TvFrame>
+      <TvFrame rotation={rotation}>
+        {runView}
+        <SoundBanner engine={engine} muted={sound.muted} className="absolute left-0 top-0 z-50" />
+      </TvFrame>
     ) : (
-      <div className="fixed inset-0">{runView}</div>
+      <div className="fixed inset-0">
+        {runView}
+        <SoundBanner engine={engine} muted={sound.muted} className="absolute left-0 top-0 z-50" />
+      </div>
     );
   }
 
   return (
     <div className="mx-auto min-h-full max-w-xl px-4 pb-16" style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))' }}>
+      <SoundBanner engine={engine} muted={sound.muted} className="-mx-4 mb-4 w-[calc(100%+2rem)] rounded-none" />
       <header className="mb-5 flex items-center gap-3">
         <Logo size={44} />
         <div className="leading-tight">
@@ -350,7 +364,7 @@ export default function App() {
       <Card>
         <SectionTitle>TV mode</SectionTitle>
         <p className="mb-3 text-sm text-black/65">
-          Full-screen timer for the gym screens. Cast this window to a portrait-mounted TV and the picture is turned to fill it.
+          Full-screen timer for the gym screens, horizontal (16:9) by default so you can cast the laptop straight to the TV. Only turn rotation on for a TV that is mounted portrait.
         </p>
         <Segmented label="Rotation" value={rotation} options={ROTATIONS} onChange={setRotation} />
         <button

@@ -108,7 +108,9 @@ export function synth(ctx: AudioContext, dest: AudioNode, type: CueType, when: n
       tone(ctx, dest, { t, freq: 1500, dur: 0.05, type: 'sine', gain: 0.4 });
       tone(ctx, dest, { t: t + 0.04, freq: 1900, dur: 0.07, type: 'sine', gain: 0.3, decay: true });
       break;
-    case 'ready':
+    case 'ready': // press-Start confirmation blip so you hear something right away
+      tone(ctx, dest, { t, freq: 587, dur: 0.12, type: 'sine', gain: 0.6 });
+      tone(ctx, dest, { t: t + 0.11, freq: 784, dur: 0.2, type: 'sine', gain: 0.6, decay: true });
       break;
   }
 }
@@ -134,56 +136,120 @@ function silentWavUri(): string {
   return 'data:audio/wav;base64,' + btoa(bin);
 }
 
+/** Master level. Tones are written with headroom; this lifts them and the limiter below keeps them from clipping. */
+const MASTER_BOOST = 1.5;
+
+type AudioState = 'none' | 'running' | 'suspended' | 'interrupted' | 'closed';
+
 export class AudioEngine implements CueSink {
-  private ctx: AudioContext | null = null;
+  ctx: AudioContext | null = null; // public for diagnostics
   private master: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private meterBuf: Float32Array<ArrayBuffer> | null = null;
   private bus: GainNode | null = null;
   private timers = new Set<number>();
   private keepAlive: HTMLAudioElement | null = null;
   private sessionOn = false;
-  settings: SoundSettings = { muted: false, volume: 0.8, voice: false };
+  private beepOnUnlock = false;
+  private listeners = new Set<() => void>();
+  settings: SoundSettings = { muted: false, volume: 0.9, voice: false };
   /** every cue handed to the engine (kept for diagnostics / tests) */
   playedLog: { type: CueType; at: number }[] = [];
+
+  subscribe = (cb: () => void) => {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  };
+  private emit() {
+    this.listeners.forEach((cb) => cb());
+  }
 
   setSettings(s: SoundSettings) {
     this.settings = s;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(s.muted ? 0 : s.volume, this.ctx.currentTime, 0.01);
+      this.master.gain.setTargetAtTime(s.muted ? 0 : s.volume * MASTER_BOOST, this.ctx.currentTime, 0.01);
     }
   }
 
-  get state(): string {
-    return this.ctx ? this.ctx.state : 'none';
+  /** 'running' is the only state in which we are audible. */
+  get state(): AudioState {
+    return this.ctx ? (this.ctx.state as AudioState) : 'none';
   }
 
-  /** Must be called from a user gesture (tap / click / key) at least once. Safe to call repeatedly. */
+  /** Peak sample (0..1) currently leaving the limiter. Used for the self-test and diagnostics. */
+  peak(): number {
+    if (!this.analyser) return 0;
+    if (!this.meterBuf) this.meterBuf = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
+    this.analyser.getFloatTimeDomainData(this.meterBuf);
+    let p = 0;
+    for (let i = 0; i < this.meterBuf.length; i++) p = Math.max(p, Math.abs(this.meterBuf[i]));
+    return p;
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (this.ctx && this.ctx.state === 'closed') {
+      this.ctx = null;
+      this.bus = null;
+    }
+    if (this.ctx) return this.ctx;
+    const AC: typeof AudioContext | undefined =
+      window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return null;
+    const ctx = new AC();
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.settings.muted ? 0 : this.settings.volume * MASTER_BOOST;
+    this.limiter = ctx.createDynamicsCompressor();
+    this.limiter.threshold.value = -3;
+    this.limiter.knee.value = 0;
+    this.limiter.ratio.value = 20;
+    this.limiter.attack.value = 0.002;
+    this.limiter.release.value = 0.12;
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.master.connect(this.limiter);
+    this.limiter.connect(ctx.destination);
+    this.limiter.connect(this.analyser);
+    this.newBus();
+    ctx.addEventListener('statechange', () => this.emit());
+    return ctx;
+  }
+
+  /**
+   * Call from inside a user gesture (click / touchend / keydown). Creates the AudioContext if needed and
+   * resumes it synchronously, plays the iOS unlock buffer, starts the silent <audio> that makes iOS ignore the
+   * ringer switch, and unlocks speech. Safe to call repeatedly.
+   */
+  /** The next unlock() also plays a confirmation beep (used by the "Tap to enable sound" banner). */
+  armBeep() {
+    this.beepOnUnlock = true;
+  }
+
   unlock() {
     try {
-      if (!this.ctx) {
-        const AC: typeof AudioContext | undefined =
-          window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AC) return;
-        this.ctx = new AC();
-        const comp = this.ctx.createDynamicsCompressor();
-        this.master = this.ctx.createGain();
-        this.master.gain.value = this.settings.muted ? 0 : this.settings.volume;
-        this.master.connect(comp);
-        comp.connect(this.ctx.destination);
-        this.newBus();
+      const ctx = this.ensureContext();
+      if (ctx) {
+        if (ctx.state !== 'running') void ctx.resume().then(() => this.emit()).catch(() => undefined);
+        // A one-sample silent buffer is the classic iOS Safari unlock.
+        const b = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = b;
+        src.connect(ctx.destination);
+        src.start(0);
+        if (this.beepOnUnlock) {
+          this.beepOnUnlock = false;
+          this.play({ t: 0, type: 'countdown', n: 1 }, 0); // queued on the context clock, sounds as soon as it is running
+        }
       }
-      if (this.ctx.state !== 'running') void this.ctx.resume();
-      // A one-sample silent buffer is the classic iOS Safari unlock.
-      const b = this.ctx.createBuffer(1, 1, 22050);
-      const src = this.ctx.createBufferSource();
-      src.buffer = b;
-      src.connect(this.ctx.destination);
-      src.start(0);
     } catch {
       /* audio is best-effort */
     }
     try {
-      (navigator as unknown as { audioSession?: { type: string } }).audioSession &&
-        ((navigator as unknown as { audioSession: { type: string } }).audioSession.type = 'playback');
+      const nav = navigator as unknown as { audioSession?: { type: string } };
+      if (nav.audioSession) nav.audioSession.type = 'playback';
     } catch {
       /* not supported */
     }
@@ -194,6 +260,7 @@ export class AudioEngine implements CueSink {
         a.setAttribute('playsinline', '');
         this.keepAlive = a;
       }
+      // play() must start inside the gesture; stop it again afterwards unless a workout is running
       void this.keepAlive
         .play()
         .then(() => {
@@ -212,6 +279,7 @@ export class AudioEngine implements CueSink {
     } catch {
       /* ignore */
     }
+    this.emit();
   }
 
   /** Hold the iOS playback session open while a workout runs; release when it ends. */
@@ -231,7 +299,8 @@ export class AudioEngine implements CueSink {
   play(cue: Cue, delaySec: number) {
     const ctx = this.ctx;
     if (ctx && this.bus && !this.settings.muted) {
-      if (ctx.state === 'suspended') void ctx.resume();
+      // 'suspended' (autoplay policy, tab was hidden) and 'interrupted' (iOS: call, Siri, lock) both need a resume before sound comes out
+      if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
       synth(ctx, this.bus, cue.type, ctx.currentTime + delaySec + 0.005, cue.n);
     }
     this.playedLog.push({ type: cue.type, at: (ctx ? ctx.currentTime : 0) + delaySec });
@@ -280,9 +349,10 @@ export class AudioEngine implements CueSink {
     }
   }
 
-  /** Plays every cue once so the gym can check the speakers. Returns the length in seconds. */
+  /** Beeps straight away (so you know it works), then plays every cue once. Returns the length in seconds. */
   soundCheck(): number {
     this.unlock();
+    this.play({ t: 0, type: 'countdown', n: 1, text: 'Sound check' }, 0);
     const seq: { type: CueType; n?: number; text?: string }[] = [
       { type: 'countdown', n: 3, text: '3' },
       { type: 'countdown', n: 2, text: '2' },
@@ -297,7 +367,7 @@ export class AudioEngine implements CueSink {
       { type: 'finish', text: 'Time' },
     ];
     const gaps: Record<string, number> = { countdown: 1, start: 1.7, tick: 0.8, round: 1, rest: 1.1, setrest: 1.3, halfway: 1.8, oneMinute: 1.4, finish: 3 };
-    let at = 0;
+    let at = 1.0;
     for (const s of seq) {
       this.play({ t: 0, type: s.type, n: s.n, text: s.text }, at);
       at += gaps[s.type] ?? 1;

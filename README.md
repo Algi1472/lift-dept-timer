@@ -33,13 +33,17 @@ All modes: configurable get-ready countdown (default 10 s), pause / resume / res
 | Round tap | + ROUND | click |
 
 Optional spoken cues (speechSynthesis): "Get ready", 3-2-1, "Go", "Round N", block names, "Rest", "Halfway", "One minute left", "Ten seconds", "Time".
-Mute and volume controls, and a Sound check button that plays every cue.
+Mute and volume controls, and a Sound check button that beeps immediately and then plays every cue.
+
+Audio robustness: the AudioContext is created and resumed synchronously inside the user gesture (Start, Resume, Sound check, any tap/key), again on every Start/unpause, and whenever it falls back to `suspended`/`interrupted`. A silent buffer and a looping silent `<audio>` element are played inside the gesture so iOS ignores the ringer switch. A red "Tap to enable sound" banner shows whenever the context is not running. Default: unmuted, volume 90%. A press of Start gives an immediate confirmation blip.
 
 Timing is timestamp based (`Date.now()` differences), never tick counting. Cues are handed to the audio clock ahead of time with their exact delay (1.5 s ahead in the foreground, 2 minutes ahead when the tab is hidden), so they stay on time when timers are throttled.
 
 ## TV mode
 
-Built for portrait-mounted TVs that are fed a landscape 16:9 laptop screen: content is laid out as a portrait page and rotated 90 degrees to fill the window. Rotation: clockwise, counter-clockwise or none. Fullscreen, stacked maximum-size digits.
+Horizontal (16:9) by default, for casting a laptop to a widescreen TV: MM:SS on one line filling about 85% of the width, with a compact band above (brand, mode, WORK/REST state, round, total left) and below (rounds count, next up). Checked at 1920x1080 and 1280x720.
+
+If a TV is mounted portrait, pick **Rotate right** or **Rotate left** (setup screen, the TV control bar, or the O key): the content is then laid out as a portrait page and turned 90 degrees to fill the window. The rotation choice is stored under `ldt.rotation.v2`; the old v1 key (which defaulted to clockwise) is ignored, so everyone starts horizontal.
 
 Keys (work on the setup and timer screens): **Space** start / pause / resume, **R** reset, **Up / Right** add a round, **Down / Left** undo a round, **Enter** done (For Time), **O** cycle rotation, **T** TV mode, **F** fullscreen, **M** mute, **Esc** exit TV.
 
@@ -51,7 +55,9 @@ npm run dev        # http://localhost:5173
 npm test           # unit tests: timeline, cue schedule, scheduler simulation, display
 npm run build      # type-check + production build in dist/
 node scripts/make-icons.mjs   # regenerate PWA icons (needs Chrome)
-node scripts/e2e.mjs http://127.0.0.1:4173/   # headless browser checks + screenshots (vite preview)
+node scripts/e2e.mjs http://127.0.0.1:4173/        # mobile 390px checks + screenshots (vite preview)
+node scripts/e2e-tv.mjs http://127.0.0.1:4173/     # TV mode 1920x1080 + 1280x720
+node scripts/e2e-audio.mjs http://127.0.0.1:4173/  # AnalyserNode proof that the sound reaches the output
 ```
 
 Deploy: Render static site, build `npm install && npm run build`, publish `dist`, auto-deploy from `main`.

@@ -1,4 +1,4 @@
-// Headless-Chrome end-to-end checks + screenshots. Run: node scripts/e2e.mjs [baseUrl]
+// Headless-Chrome end-to-end checks (mobile 390px) + screenshots. TV mode is in e2e-tv.mjs. Run: node scripts/e2e.mjs [baseUrl]
 import { chromium } from 'playwright-core';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:4173/';
@@ -206,83 +206,7 @@ const swOk = await m.evaluate(async () => { const r = await navigator.serviceWor
 check('service worker registered', swOk);
 await mctx.close();
 
-// ---------------------------------------------------------------- TV 1920x1080
-const tctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
-await tctx.addInitScript(initScript);
-await tctx.addInitScript(() => {
-  if (!localStorage.getItem('ldt.config.v1')) {
-    localStorage.setItem('ldt.config.v1', JSON.stringify({ mode: 'amrap', prep: 2, forTime: { cap: 0 }, amrap: { duration: 1200 }, emom: { interval: 60, rounds: 10 }, tabata: { work: 20, rest: 10, rounds: 8 }, custom: { blocks: [{ id: 'a', name: 'A', work: 40, rest: 20 }], sets: 2, setRest: 30 } }));
-  }
-});
-const t = await tctx.newPage();
-t.on('pageerror', (e) => errors.push(String(e)));
-await t.goto(BASE);
-await t.waitForSelector('[data-testid=open-tv]');
-await t.click('[data-testid=open-tv]');
-await t.waitForSelector('[data-testid=tv-frame]');
-const geo = await t.evaluate(() => {
-  const f = document.querySelector('[data-testid=tv-frame]');
-  const r = f.getBoundingClientRect();
-  const rv = document.querySelector('[data-testid=run-view]');
-  return { rotation: f.dataset.rotation, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], inner: [rv.clientWidth, rv.clientHeight], transform: getComputedStyle(f).transform };
-});
-check('TV: frame covers the 1920x1080 window', geo.rect[2] === 1920 && geo.rect[3] === 1080 && geo.rect[0] === 0 && geo.rect[1] === 0, JSON.stringify(geo));
-check('TV: content is laid out portrait (1080x1920) then rotated', geo.inner[0] === 1080 && geo.inner[1] === 1920, JSON.stringify(geo.inner));
-check('TV: default rotation is clockwise 90deg', geo.rotation === 'cw' && geo.transform.startsWith('matrix(0, 1, -1, 0'), geo.transform);
-await t.keyboard.press('Space');
-await sleep(500);
-check('TV key Space starts (prep)', (await t.getAttribute('[data-testid=run-view]', 'data-phase')) === 'prep');
-await sleep(2300);
-check('TV: now working', (await t.getAttribute('[data-testid=run-view]', 'data-phase')) === 'work');
-await t.keyboard.press('ArrowUp');
-await t.keyboard.press('ArrowRight');
-await t.keyboard.press('ArrowUp');
-await t.keyboard.press('ArrowDown');
-await sleep(150);
-check('TV arrows tap rounds (3 up, 1 down = 2)', (await t.textContent('[data-testid=round-count]')).includes('2'));
-const digits = await t.evaluate(() => {
-  const c = document.querySelector('[data-testid=clock]');
-  return { fs: parseFloat(getComputedStyle(c).fontSize), stacked: c.children.length === 3, rect: (() => { const r = c.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })() };
-});
-check('TV: huge stacked digits (>= 500px font)', digits.fs >= 500 && digits.stacked, JSON.stringify(digits));
-check('TV: digits box fits inside the window after rotation', digits.rect[0] <= 1920 && digits.rect[1] <= 1080);
-await t.screenshot({ path: SHOTS + '05-tv-mode-rotated.png' });
-await t.keyboard.press('Space');
-await sleep(200);
-const frozenA = (await t.textContent('[data-testid=clock]')).replace(/\s/g, '');
-await sleep(1500);
-check('TV key Space pauses', (await t.textContent('[data-testid=clock]')).replace(/\s/g, '') === frozenA);
-await t.keyboard.press('Space');
-await sleep(1300);
-check('TV key Space resumes', (await t.textContent('[data-testid=clock]')).replace(/\s/g, '') !== frozenA);
-await t.keyboard.press('o');
-await sleep(150);
-const ccw = await t.evaluate(() => { const f = document.querySelector('[data-testid=tv-frame]'); return { rot: f.dataset.rotation, tf: getComputedStyle(f).transform }; });
-check('TV key O -> counter-clockwise', ccw.rot === 'ccw' && ccw.tf.startsWith('matrix(0, -1, 1, 0'), JSON.stringify(ccw));
-await t.screenshot({ path: SHOTS + '05b-tv-mode-counter-clockwise.png' });
-await t.keyboard.press('o');
-await sleep(150);
-const none = await t.evaluate(() => { const f = document.querySelector('[data-testid=tv-frame]'); const r = f.getBoundingClientRect(); return { rot: f.dataset.rotation, size: [r.width, r.height], tf: getComputedStyle(f).transform }; });
-check('TV key O -> no rotation (full 1920x1080 landscape)', none.rot === 'none' && none.size[0] === 1920 && none.size[1] === 1080 && none.tf === 'none', JSON.stringify(none));
-await t.screenshot({ path: SHOTS + '05c-tv-mode-no-rotation.png' });
-await t.click('[data-testid=rot-cw]');
-await t.keyboard.press('r');
-await sleep(150);
-check('TV key R resets to idle', (await t.getAttribute('[data-testid=run-view]', 'data-phase')) === 'idle' && (await t.getAttribute('[data-testid=tv-frame]', 'data-rotation')) === 'cw');
-// Tabata work in TV (red fill) for a second look
-await t.keyboard.press('Escape');
-await sleep(150);
-check('TV Esc leaves TV mode', await t.isVisible('[data-testid=start-main]'));
-await t.reload();
-await t.click('[data-testid=mode-tabata]');
-await t.fill('input[aria-label="Countdown seconds"]', '1');
-await t.click('[data-testid=open-tv]');
-await t.keyboard.press('Space');
-await sleep(2500);
-await t.screenshot({ path: SHOTS + '05d-tv-tabata-work-rotated.png' });
-await t.keyboard.press('Escape');
 check('no console/page errors', errors.length === 0, JSON.stringify(errors.slice(0, 3)));
-await tctx.close();
 await browser.close();
 
 const failed = results.filter((r) => !r.ok);

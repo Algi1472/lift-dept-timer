@@ -87,6 +87,125 @@ export function RunView({ plan, config, timer, tv, rotation, sound, onSound, onR
   const idle = timer.status === 'idle';
   const finished = timer.status === 'finished';
 
+  const tvBar = tv ? (
+        <div
+          data-testid="tv-bar"
+          className={'px-[3cqmin] pb-[2.5cqmin] transition-opacity duration-500 ' + (showTvBar ? 'opacity-100' : 'opacity-0')}
+          style={{ fontSize: portrait ? '2.4cqmin' : '2.2cqh' }}
+        >
+          <div className="flex flex-wrap items-center justify-center gap-[1.2cqmin] font-bold">
+            {(
+              [
+                ['cw', '↻ Rotate right'],
+                ['ccw', '↺ Rotate left'],
+                ['none', 'No rotation'],
+              ] as const
+            ).map(([v, l]) => (
+              <button
+                key={v}
+                type="button"
+                data-testid={'rot-' + v}
+                aria-pressed={rotation === v}
+                onClick={() => onRotation(v)}
+                className={'rounded-[1cqmin] border-[0.4cqmin] px-[1.6cqmin] py-[0.8cqmin] ' + (rotation === v ? 'border-brand bg-brand text-white' : dark ? 'border-white/60 text-white' : 'border-black/40 text-black')}
+              >
+                {l}
+              </button>
+            ))}
+            <button
+              type="button"
+              data-testid="tv-toggle-run"
+              onClick={timer.toggle}
+              className={'rounded-[1cqmin] border-[0.4cqmin] px-[1.6cqmin] py-[0.8cqmin] ' + (dark ? 'border-white text-white' : 'border-black text-black')}
+            >
+              {idle || finished ? 'Start' : running ? 'Pause' : 'Resume'}
+            </button>
+            <button type="button" data-testid="tv-reset" onClick={onReset} className={'rounded-[1cqmin] border-[0.4cqmin] px-[1.6cqmin] py-[0.8cqmin] ' + (dark ? 'border-white text-white' : 'border-black text-black')}>
+              Reset
+            </button>
+            <button type="button" data-testid="tv-exit" onClick={onToggleTv} className="rounded-[1cqmin] border-[0.4cqmin] border-brand px-[1.6cqmin] py-[0.8cqmin] text-brand">
+              Exit TV
+            </button>
+          </div>
+          <div className={'mt-[1.2cqmin] text-center font-semibold tracking-wide ' + (dark ? 'text-white/70' : 'text-black/55')}>
+            SPACE start/pause · R reset · ↑ → add round · ↓ ← undo · O rotation · M mute · Esc exit
+          </div>
+        </div>
+  ) : null;
+
+  const tvWide = tv && !portrait;
+  const lastSplit = timer.splits.length ? timer.splits[timer.splits.length - 1] : null;
+  const fmtSplit = (s: number) => Math.floor(s / 60000) + ':' + String(Math.floor((s % 60000) / 1000)).padStart(2, '0');
+
+  if (tvWide) {
+    const sub = dark ? 'text-white/75' : 'text-black/60';
+    return (
+      <div
+        ref={rootRef}
+        data-testid="run-view"
+        data-phase={vm.phase}
+        data-tv="true"
+        data-layout="wide"
+        className={'cq relative flex h-full w-full flex-col overflow-hidden select-none ' + bg}
+        style={ring ? { boxShadow: 'inset 0 0 0 1cqmin #D82228' } : undefined}
+      >
+        {/* top band: brand + mode | state + round | total */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-[2cqw] px-[3.5cqw] pt-[2.6cqh]">
+          <div className="flex items-center gap-[1.2cqw]">
+            <Logo size={Math.max(32, Math.round(h * 0.075))} />
+            <div className="leading-tight">
+              <div className="font-extrabold uppercase tracking-[0.16em]" style={{ fontSize: '3cqh' }}>The Lift Dept.</div>
+              <div className={'font-bold uppercase tracking-widest ' + sub} style={{ fontSize: '2.6cqh' }}>{MODE_LABEL[plan.mode]}</div>
+            </div>
+          </div>
+          <div className="flex items-baseline justify-center gap-[2.5cqw] whitespace-nowrap">
+            <div data-testid="phase-label" className={'font-extrabold uppercase tracking-[0.1em] ' + accent} style={{ fontSize: '8.5cqh', lineHeight: 1 }}>
+              {vm.label}
+            </div>
+            {vm.roundLine && (
+              <div data-testid="round-line" className="font-extrabold tracking-wide" style={{ fontSize: '5.6cqh', lineHeight: 1 }}>
+                {vm.roundLine}
+              </div>
+            )}
+          </div>
+          <div className="text-right">
+            {vm.totalLine && (
+              <div data-testid="total-line" className={'font-bold tracking-wider ' + sub} style={{ fontSize: '3.6cqh' }}>
+                {vm.totalLine}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* digits: MM:SS on one line, ~88% of the width */}
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          <div data-testid="clock" className="digits" style={{ fontSize: 'min(' + 88 / em + 'cqw, 56cqh)' }}>
+            {vm.clock}
+          </div>
+        </div>
+
+        {/* bottom band: rounds + next-up */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-[2cqw] px-[3.5cqw]" style={{ minHeight: '10cqh' }}>
+          <div>
+            {vm.counter && (
+              <div data-testid="round-count" className="font-extrabold" style={{ fontSize: '7cqh', lineHeight: 1 }}>
+                <span className="text-brand">ROUNDS</span> {timer.taps}
+              </div>
+            )}
+          </div>
+          <div data-testid="detail-line" className={'font-extrabold tracking-wide ' + accent} style={{ fontSize: '5cqh', lineHeight: 1 }}>
+            {vm.detailLine}
+          </div>
+          <div className={'text-right font-bold ' + sub} style={{ fontSize: '3.4cqh' }}>
+            {vm.counter && lastSplit !== null && <>LAST ROUND {fmtSplit(lastSplit)}</>}
+          </div>
+        </div>
+        {tvBar}
+        <span className="sr-only" data-testid="config-mode">{config.mode}</span>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={rootRef}
@@ -252,52 +371,7 @@ export function RunView({ plan, config, timer, tv, rotation, sound, onSound, onR
         </div>
       )}
 
-      {/* TV control bar */}
-      {tv && (
-        <div
-          data-testid="tv-bar"
-          className={'px-[3cqmin] pb-[2.5cqmin] transition-opacity duration-500 ' + (showTvBar ? 'opacity-100' : 'opacity-0')}
-          style={{ fontSize: portrait ? '2.4cqmin' : '1.9cqmin' }}
-        >
-          <div className="flex flex-wrap items-center justify-center gap-[1.2cqmin] font-bold">
-            {(
-              [
-                ['cw', '↻ Rotate right'],
-                ['ccw', '↺ Rotate left'],
-                ['none', 'No rotation'],
-              ] as const
-            ).map(([v, l]) => (
-              <button
-                key={v}
-                type="button"
-                data-testid={'rot-' + v}
-                aria-pressed={rotation === v}
-                onClick={() => onRotation(v)}
-                className={'rounded-[1cqmin] border-[0.4cqmin] px-[1.6cqmin] py-[0.8cqmin] ' + (rotation === v ? 'border-brand bg-brand text-white' : dark ? 'border-white/60 text-white' : 'border-black/40 text-black')}
-              >
-                {l}
-              </button>
-            ))}
-            <button
-              type="button"
-              data-testid="tv-toggle-run"
-              onClick={timer.toggle}
-              className={'rounded-[1cqmin] border-[0.4cqmin] px-[1.6cqmin] py-[0.8cqmin] ' + (dark ? 'border-white text-white' : 'border-black text-black')}
-            >
-              {idle || finished ? 'Start' : running ? 'Pause' : 'Resume'}
-            </button>
-            <button type="button" data-testid="tv-reset" onClick={onReset} className={'rounded-[1cqmin] border-[0.4cqmin] px-[1.6cqmin] py-[0.8cqmin] ' + (dark ? 'border-white text-white' : 'border-black text-black')}>
-              Reset
-            </button>
-            <button type="button" data-testid="tv-exit" onClick={onToggleTv} className="rounded-[1cqmin] border-[0.4cqmin] border-brand px-[1.6cqmin] py-[0.8cqmin] text-brand">
-              Exit TV
-            </button>
-          </div>
-          <div className={'mt-[1.2cqmin] text-center font-semibold tracking-wide ' + (dark ? 'text-white/70' : 'text-black/55')}>
-            SPACE start/pause · R reset · ↑ → add round · ↓ ← undo · O rotation · M mute · Esc exit
-          </div>
-        </div>
-      )}
+      {tvBar}
       <span className="sr-only" data-testid="config-mode">{config.mode}</span>
     </div>
   );
